@@ -1,0 +1,62 @@
+name: Sync Upstream to upstream-main
+
+on:
+  schedule:
+    # 每天北京时间 11:00 自动检查上游更新并同步到 upstream-main（不触碰自定义 main 分支）
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Sync dujiao-next/dujiao-next -> upstream-main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Fetch upstream and update upstream-main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/dujiao-next/dujiao-next.git || git remote set-url upstream https://github.com/dujiao-next/dujiao-next.git
+          git fetch upstream main --tags
+          git fetch origin main upstream-main || true
+
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          LOCAL_UPSTREAM_SHA=$(git rev-parse origin/upstream-main 2>/dev/null || echo "")
+
+          if [[ "$UPSTREAM_SHA" == "$LOCAL_UPSTREAM_SHA" ]]; then
+            echo "upstream-main is already up to date ($UPSTREAM_SHA)."
+          else
+            if ! git push origin "refs/remotes/upstream/main:refs/heads/upstream-main"; then
+              echo "::warning::Push failed. If upstream modified .github/workflows/, run scripts/sync-upstream.ps1 locally or configure a PAT in secrets.UPSTREAM_SYNC_TOKEN with repo+workflow scope."
+              exit 1
+            fi
+            echo "Updated upstream-main -> $UPSTREAM_SHA"
+          fi
+
+          {
+            echo "## Upstream Sync Summary"
+            echo ""
+            echo "- Upstream HEAD: \`$UPSTREAM_SHA\`"
+            echo "- Custom \`main\` HEAD: \`$(git rev-parse origin/main)\`"
+            echo ""
+            echo "### Upstream commits not yet in \`main\` (latest 30)"
+            echo ""
+            DIFF_LOG=$(git log --no-merges --oneline origin/main..upstream/main | head -n 30 || true)
+            if [[ -z "$DIFF_LOG" ]]; then
+              echo "No new upstream commits."
+            else
+              echo '```text'
+              echo "$DIFF_LOG"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

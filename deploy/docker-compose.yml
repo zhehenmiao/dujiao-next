@@ -1,0 +1,31 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: dujiao-next-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - ./redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  dujiao-next:
+    image: ghcr.io/zhehenmiao/dujiao-next:latest
+    container_name: dujiao-next
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      # 仅绑定本机回环端口，对外由宿主机 Nginx/Caddy + Cloudflare 反代暴露
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+      - ./db:/app/db
+      - ./uploads:/app/uploads
+      - ./logs:/app/logs
